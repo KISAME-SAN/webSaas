@@ -1,0 +1,173 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  scroll-behavior: smooth;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+body {
+  font-family: Inter, system-ui, sans-serif;
+  font-variant-ligatures: common-ligatures contextual;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+* {
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease;
+}
+
+.gradient-bg {
+  background: linear-gradient(135deg, #f0f9ff 0%, #fdf4ff 50%, #fff7ed 100%);
+}
+
+.gradient-text {
+  background: linear-gradient(90deg, #0284c7 0%, #c026d3 50%, #ea580c 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.glass-effect {
+  backdrop-filter: blur(16px);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.shadow-glow {
+  box-shadow: 0 0 20px rgba(14, 165, 233, 0.3), 0 0 40px rgba(217, 70, 239, 0.2);
+}
+
+/* Styles pour les scrollbars personnalisées - Modal Profil Élève */
+.profile-scroll::-webkit-scrollbar {
+  width: 12px;
+}
+
+.profile-scroll::-webkit-scrollbar-track {
+  background: linear-gradient(180deg, #f8fafc, #f1f5f9);
+  border-radius: 10px;
+  margin: 8px 0;
+}
+
+.profile-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #6366f1, #8b5cf6, #d946ef);
+  border-radius: 10px;
+  border: 2px solid #f8fafc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.profile-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #4f46e5, #7c3aed, #c026d3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 10px rgba(99, 102, 241, 0.3);
+}
+
+.profile-scroll::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(180deg, #3730a3, #5b21b6, #9333ea);
+}
+
+/* Scrollbar pour dark mode */
+.dark .profile-scroll::-webkit-scrollbar-track {
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+}
+
+.dark .profile-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid #1e293b;
+}
+
+/* Animations pour les cartes de profil */
+.profile-card {
+  transform: translateY(0);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.profile-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 
+    0 20px 25px -5px rgba(0, 0, 0, 0.1), 
+    0 10px 10px -5px rgba(0, 0, 0, 0.04),
+    0 0 0 1px rgba(99, 102, 241, 0.1);
+}
+
+/* Effet de flou en arrière-plan pour la modal */
+.modal-backdrop {
+  backdrop-filter: blur(8px) saturate(1.5);
+  background: rgba(0, 0, 0, 0.4);
+  background-image: radial-gradient(circle at 50% 50%, rgba(99, 102, 241, 0.1) 0%, transparent 70%);
+}
+
+/* Animations d'entrée pour les éléments de la modal */
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes avatarPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4);
+  }
+  50% {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 8px rgba(99, 102, 241, 0);
+  }
+}
+
+.avatar-pulse {
+  animation: avatarPulse 2s infinite;
+}
+
+/* Styles pour les badges et pills */
+.status-pill {
+  position: relative;
+  overflow: hidden;
+}
+
+.status-pill::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+  transition: left 0.5s;
+}
+
+.status-pill:hover::before {
+  left: 100%;
+}
+
+/* Amélioration des bordures et ombres */
+.card-border {
+  border: 1px solid;
+  border-image: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(217, 70, 239, 0.2)) 1;
+}
+
+/* Responsive pour mobile */
+@media (max-width: 640px) {
+  .profile-scroll::-webkit-scrollbar {
+    width: 8px;
+  }
+  
+  .profile-card {
+    margin: 0 -0.5rem;
+  }
+}
