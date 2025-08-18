@@ -1,8 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Calendar, FileText, Users, CheckSquare, Square, AlertCircle } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useRealClassesAndStudents } from '../hooks/useRealClassesAndStudents';
 
-const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
+const AddPeriodModal = ({ isOpen, onClose, onSubmit, editMode = false, initialData = null }) => {
+  const { user } = useAuth();
+  
+  // Hook pour récupérer les vraies classes depuis Firebase
+  const { 
+    classes: realClasses, 
+    getClassNames, 
+    loading: classesLoading 
+  } = useRealClassesAndStudents(user?.uid);
   const [formData, setFormData] = useState({
     name: '',
     type: 'semestre',
@@ -11,39 +21,74 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
-  // Classes disponibles
-  const availableClasses = [
-    { id: 'ci', name: 'CI', level: 'primaire' },
-    { id: 'cp', name: 'CP', level: 'primaire' },
-    { id: 'ce1', name: 'CE1', level: 'primaire' },
-    { id: 'ce2', name: 'CE2', level: 'primaire' },
-    { id: 'cm1', name: 'CM1', level: 'primaire' },
-    { id: 'cm2', name: 'CM2', level: 'primaire' },
-    { id: '6eme', name: '6ème', level: 'college' },
-    { id: '5eme', name: '5ème', level: 'college' },
-    { id: '4eme', name: '4ème', level: 'college' },
-    { id: '3eme', name: '3ème', level: 'college' },
-    { id: 'seconde', name: 'Seconde', level: 'lycee' },
-    { id: 'premiere', name: 'Première', level: 'lycee' },
-    { id: 'terminale', name: 'Terminale', level: 'lycee' }
-  ];
+  // Transformation des vraies classes Firebase en format utilisable
+  const availableClasses = realClasses.map(cls => ({
+    id: cls.id,
+    name: cls.name,
+    level: cls.level,
+    schoolYear: cls.school_year,
+    maxStudents: cls.max_students,
+    studentCount: cls.student_count || 0
+  }));
 
-  const classLevels = {
-    primaire: 'Enseignement Primaire',
-    college: 'Enseignement Secondaire 1er cycle',
-    lycee: 'Enseignement Secondaire 2nd cycle'
+  // Grouper les classes par niveau
+  const classLevels = availableClasses.reduce((acc, cls) => {
+    const level = cls.level;
+    if (!acc[level]) {
+      acc[level] = [];
+    }
+    acc[level].push(cls);
+    return acc;
+  }, {});
+
+  // Mapper les niveaux pour un affichage plus lisible
+  const levelDisplayNames = {
+    'CI': 'Cours d\'Initiation',
+    'CP': 'Cours Préparatoire', 
+    'CE1': 'Cours Élémentaire 1ère année',
+    'CE2': 'Cours Élémentaire 2ème année',
+    'CM1': 'Cours Moyen 1ère année',
+    'CM2': 'Cours Moyen 2ème année',
+    '6e': 'Sixième',
+    '5e': 'Cinquième',
+    '4e': 'Quatrième', 
+    '3e': 'Troisième',
+    '2nde': 'Seconde',
+    '1ère': 'Première',
+    'Terminale': 'Terminale'
   };
 
   useEffect(() => {
     if (isOpen) {
-      setFormData({
-        name: '',
-        type: 'semestre',
-        classes: []
-      });
+      if (editMode && initialData) {
+        // Mode édition : pré-remplir avec les données existantes
+        const classIds = [];
+        if (initialData.classes && Array.isArray(initialData.classes)) {
+          // Trouver les IDs des classes à partir des noms
+          initialData.classes.forEach(className => {
+            const classObj = availableClasses.find(c => c.name === className);
+            if (classObj) {
+              classIds.push(classObj.id);
+            }
+          });
+        }
+        
+        setFormData({
+          name: initialData.name || '',
+          type: initialData.type || 'semestre',
+          classes: classIds
+        });
+      } else {
+        // Mode création : formulaire vide
+        setFormData({
+          name: '',
+          type: 'semestre',
+          classes: []
+        });
+      }
       setErrors({});
     }
-  }, [isOpen]);
+  }, [isOpen, editMode, initialData, availableClasses]);
 
   const validateForm = () => {
     const newErrors = {};
@@ -112,7 +157,7 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
   };
 
   const toggleAllInLevel = (level) => {
-    const levelClasses = availableClasses.filter(c => c.level === level);
+    const levelClasses = classLevels[level] || [];
     const allSelected = levelClasses.every(c => formData.classes.includes(c.id));
     
     if (allSelected) {
@@ -132,12 +177,12 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
   };
 
   const isLevelFullySelected = (level) => {
-    const levelClasses = availableClasses.filter(c => c.level === level);
-    return levelClasses.every(c => formData.classes.includes(c.id));
+    const levelClasses = classLevels[level] || [];
+    return levelClasses.length > 0 && levelClasses.every(c => formData.classes.includes(c.id));
   };
 
   const isLevelPartiallySelected = (level) => {
-    const levelClasses = availableClasses.filter(c => c.level === level);
+    const levelClasses = classLevels[level] || [];
     return levelClasses.some(c => formData.classes.includes(c.id)) && !isLevelFullySelected(level);
   };
 
@@ -171,10 +216,10 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
               </div>
               <div>
                 <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-                  Nouvelle période
+                  {editMode ? 'Modifier la période' : 'Nouvelle période'}
                 </h2>
                 <p className="text-gray-600 dark:text-gray-400 text-sm">
-                  Créez un semestre ou un examen interne
+                  {editMode ? 'Modifiez les paramètres de cette période' : 'Créez un semestre ou un examen interne'}
                 </p>
               </div>
             </div>
@@ -189,7 +234,7 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
           </div>
 
           {/* Content */}
-          <form onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[calc(90vh-120px)] overflow-y-auto">
+          <div className="p-6 space-y-6 max-h-[calc(90vh-200px)] overflow-y-auto">
             {/* Nom */}
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -271,59 +316,85 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
                 </div>
               )}
               
-              <div className="space-y-4">
-                {Object.entries(classLevels).map(([level, levelName]) => {
-                  const levelClasses = availableClasses.filter(c => c.level === level);
-                  const fullySelected = isLevelFullySelected(level);
-                  const partiallySelected = isLevelPartiallySelected(level);
+              {classesLoading ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-violet-500 mx-auto mb-4"></div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Chargement des classes...</p>
+                </div>
+              ) : Object.keys(classLevels).length === 0 ? (
+                <div className="text-center py-8">
+                  <div className="w-16 h-16 mx-auto mb-4 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center">
+                    <Users className="w-8 h-8 text-gray-400" />
+                  </div>
+                  <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+                    Aucune classe disponible
+                  </h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                    Vous devez d'abord créer des classes dans la section "Gestion des Classes".
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {Object.entries(classLevels).map(([level, levelClasses]) => {
+                    const fullySelected = isLevelFullySelected(level);
+                    const partiallySelected = isLevelPartiallySelected(level);
+                    const displayName = levelDisplayNames[level] || level;
 
-                  return (
-                    <div key={level} className="border border-gray-200 dark:border-gray-600 rounded-2xl p-4">
-                      <div className="flex items-center justify-between mb-3">
-                        <h4 className="text-sm font-medium text-gray-900 dark:text-white">
-                          {levelName}
-                        </h4>
-                        <motion.button
-                          type="button"
-                          onClick={() => toggleAllInLevel(level)}
-                          whileHover={{ scale: 1.05 }}
-                          whileTap={{ scale: 0.95 }}
-                          className="text-xs text-violet-600 hover:text-violet-800 dark:text-violet-400 dark:hover:text-violet-300 font-medium"
-                        >
-                          {fullySelected ? 'Tout désélectionner' : 'Tout sélectionner'}
-                        </motion.button>
-                      </div>
-                      
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {levelClasses.map((classItem) => {
-                          const isSelected = formData.classes.includes(classItem.id);
-                          return (
+                    return (
+                      <div key={level} className="border border-gray-200 dark:border-gray-600 rounded-2xl p-4">
+                        <div className="flex items-center justify-between mb-3">
+                          <h4 className="text-sm font-medium text-gray-900 dark:text-white">
+                            {displayName} ({levelClasses.length} classe{levelClasses.length > 1 ? 's' : ''})
+                          </h4>
+                          {levelClasses.length > 1 && (
                             <motion.button
-                              key={classItem.id}
                               type="button"
-                              onClick={() => toggleClass(classItem.id)}
-                              whileHover={{ scale: 1.02 }}
-                              whileTap={{ scale: 0.98 }}
-                              className={`p-3 rounded-xl border transition-all text-sm font-medium flex items-center space-x-2 ${
-                                isSelected
-                                  ? 'border-violet-500 bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300'
-                                  : 'border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:border-violet-300'
-                              }`}
+                              onClick={() => toggleAllInLevel(level)}
+                              whileHover={{ scale: 1.05 }}
+                              whileTap={{ scale: 0.95 }}
+                              className="text-xs text-violet-600 hover:text-violet-800 dark:text-violet-400 dark:hover:text-violet-300 font-medium"
                             >
-                              {isSelected ? (
-                                <CheckSquare className="w-4 h-4" />
-                              ) : (
-                                <Square className="w-4 h-4" />
-                              )}
-                              <span>{classItem.name}</span>
+                              {fullySelected ? 'Tout désélectionner' : 'Tout sélectionner'}
                             </motion.button>
-                          );
-                        })}
+                          )}
+                        </div>
+                        
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {levelClasses.map((classItem) => {
+                            const isSelected = formData.classes.includes(classItem.id);
+                            return (
+                              <motion.button
+                                key={classItem.id}
+                                type="button"
+                                onClick={() => toggleClass(classItem.id)}
+                                whileHover={{ scale: 1.02 }}
+                                whileTap={{ scale: 0.98 }}
+                                className={`p-3 rounded-xl border transition-all text-sm font-medium flex items-center justify-between ${
+                                  isSelected
+                                    ? 'border-violet-500 bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300'
+                                    : 'border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:border-violet-300'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-2">
+                                  {isSelected ? (
+                                    <CheckSquare className="w-4 h-4" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                  <span>{classItem.name}</span>
+                                </div>
+                                <span className="text-xs opacity-75">
+                                  {classItem.studentCount}/{classItem.maxStudents}
+                                </span>
+                              </motion.button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {formData.classes.length > 0 && (
                 <div className="mt-4 p-3 bg-violet-50 dark:bg-violet-900/20 rounded-xl">
@@ -336,36 +407,38 @@ const AddPeriodModal = ({ isOpen, onClose, onSubmit }) => {
                 </div>
               )}
             </div>
-          </form>
+          </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end space-x-3 p-6 border-t border-gray-200 dark:border-gray-700">
-            <motion.button
-              type="button"
-              onClick={onClose}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="px-6 py-2.5 text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl font-medium hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-            >
-              Annuler
-            </motion.button>
-            <motion.button
-              onClick={handleSubmit}
-              disabled={loading}
-              whileHover={{ scale: loading ? 1 : 1.02 }}
-              whileTap={{ scale: loading ? 1 : 0.98 }}
-              className="px-6 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl font-medium shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
-            >
-              {loading ? (
-                <>
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                  <span>Création...</span>
-                </>
-              ) : (
-                <span>Créer la période</span>
-              )}
-            </motion.button>
-          </div>
+          <form onSubmit={handleSubmit}>
+            <div className="flex items-center justify-end space-x-3 p-6 border-t border-gray-200 dark:border-gray-700">
+              <motion.button
+                type="button"
+                onClick={onClose}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+                className="px-6 py-2.5 text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl font-medium hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+              >
+                Annuler
+              </motion.button>
+              <motion.button
+                type="submit"
+                disabled={loading}
+                whileHover={{ scale: loading ? 1 : 1.02 }}
+                whileTap={{ scale: loading ? 1 : 0.98 }}
+                className="px-6 py-2.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white rounded-xl font-medium shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
+              >
+                {loading ? (
+                  <>
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                    <span>Création...</span>
+                  </>
+                ) : (
+                  <span>{editMode ? 'Modifier la période' : 'Enregistrer la période'}</span>
+                )}
+              </motion.button>
+            </div>
+          </form>
         </motion.div>
       </motion.div>
     </AnimatePresence>

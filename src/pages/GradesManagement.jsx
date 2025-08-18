@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   ArrowLeft, 
@@ -20,12 +20,20 @@ import {
   Eye,
   EyeOff,
   Filter,
-  Search
+  Search,
+  X,
+  Edit3,
+  Trash2,
+  MoreVertical
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import DashboardLayout from '../components/DashboardLayout';
 import AddPeriodModal from '../components/AddPeriodModal';
 import AddSubjectModal from '../components/AddSubjectModal';
+import { gradesRealtimeService } from '../services/gradesRealtimeService';
+import { useRealClassesAndStudents } from '../hooks/useRealClassesAndStudents';
+import { subjectsRealtimeService } from '../services/subjectsRealtimeService';
+import { studentGradesRealtimeService } from '../services/studentGradesRealtimeService';
 
 const GradesManagement = () => {
   const { user } = useAuth();
@@ -44,40 +52,116 @@ const GradesManagement = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [isAddPeriodModalOpen, setIsAddPeriodModalOpen] = useState(false);
+  const [isEditPeriodModalOpen, setIsEditPeriodModalOpen] = useState(false);
   const [isAddSubjectModalOpen, setIsAddSubjectModalOpen] = useState(false);
+  const [selectedPeriodForEdit, setSelectedPeriodForEdit] = useState(null);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  
+  // Hook pour récupérer les vraies classes et élèves
+  const { 
+    classes: realClasses, 
+    getStudentsForClass, 
+    getClassNames, 
+    getClassByName,
+    loading: classesLoading 
+  } = useRealClassesAndStudents(user?.uid);
+  
+  // Références pour le nettoyage
+  const listenersRef = useRef([]);
 
-  // Mock data
+  // Chargement des vraies données depuis Firebase
   useEffect(() => {
-    const mockPeriods = [
-      {
-        id: '1',
-        name: 'Premier Semestre 2024-2025',
-        type: 'semestre',
-        classes: ['6ème', '5ème', '4ème', '3ème'],
-        createdAt: new Date('2024-09-01'),
-        status: 'active'
-      },
-      {
-        id: '2',
-        name: 'Deuxième Semestre 2024-2025',
-        type: 'semestre',
-        classes: ['6ème', '5ème', '4ème', '3ème'],
-        createdAt: new Date('2024-02-01'),
-        status: 'upcoming'
-      },
-      {
-        id: '3',
-        name: 'Examen de Noël 2024',
-        type: 'examen',
-        classes: ['CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2'],
-        createdAt: new Date('2024-12-01'),
-        status: 'completed'
-      }
-    ];
+    if (!user?.uid) {
+      setLoading(false);
+      return;
+    }
 
-    setPeriods(mockPeriods);
-    setLoading(false);
-  }, []);
+    console.log('📅 [GRADES_MANAGEMENT] Chargement des périodes pour userId:', user.uid);
+    
+    // Abonnement temps réel aux périodes
+    const unsubscribePeriods = gradesRealtimeService.subscribeToPeriodsUpdates(
+      user.uid,
+      (periodsData) => {
+        console.log('📅 [GRADES_MANAGEMENT] Périodes reçues:', periodsData);
+        
+        // Transformer les données pour inclure les vraies classes
+        const periodsWithClasses = periodsData.map(period => {
+          // Si la période n'a pas de classes définies, utiliser toutes les classes disponibles
+          const periodClasses = period.classes && period.classes.length > 0 
+            ? period.classes 
+            : realClasses.map(cls => cls.level) || [];
+          
+          return {
+            ...period,
+            classes: periodClasses,
+            createdAt: period.created_at ? new Date(period.created_at) : new Date()
+          };
+        });
+        
+        setPeriods(periodsWithClasses);
+        setLoading(false);
+      }
+    );
+
+    // Sauvegarder la fonction de nettoyage
+    listenersRef.current.push(unsubscribePeriods);
+
+    return () => {
+      console.log('🧹 [GRADES_MANAGEMENT] Nettoyage des listeners');
+      listenersRef.current.forEach(unsubscribe => {
+        if (typeof unsubscribe === 'function') {
+          unsubscribe();
+        }
+      });
+      listenersRef.current = [];
+    };
+  }, [user?.uid]); // Supprimer getClassNames des dépendances
+
+  // Effet pour enrichir les périodes avec les vraies classes quand elles deviennent disponibles
+  useEffect(() => {
+    if (!user?.uid || !realClasses || realClasses.length === 0 || periods.length === 0) {
+      return;
+    }
+
+    console.log('🔄 [GRADES_MANAGEMENT] Enrichissement des périodes avec realClasses:', {
+      realClassesCount: realClasses.length,
+      periodsCount: periods.length,
+      classNames: realClasses.map(c => c.level)
+    });
+
+    // Vérifier si les périodes ont déjà des classes définies correctement
+    const needsEnrichment = periods.some(period => 
+      !period.classes || period.classes.length === 0
+    );
+
+    if (needsEnrichment) {
+      console.log('⚡ [GRADES_MANAGEMENT] Certaines périodes manquent de classes, enrichissement nécessaire');
+      
+      const enrichedPeriods = periods.map(period => {
+        // Si la période n'a pas de classes définies, utiliser toutes les classes disponibles
+        const periodClasses = period.classes && period.classes.length > 0 
+          ? period.classes 
+          : realClasses.map(cls => cls.level);
+        
+        console.log('📅 [GRADES_MANAGEMENT] Période enrichie:', {
+          periodName: period.name,
+          beforeClasses: period.classes?.length || 0,
+          afterClasses: periodClasses.length
+        });
+        
+        return {
+          ...period,
+          classes: periodClasses
+        };
+      });
+      
+      setPeriods(enrichedPeriods);
+      console.log('✅ [GRADES_MANAGEMENT] Périodes enrichies avec classes réelles');
+    } else {
+      console.log('ℹ️ [GRADES_MANAGEMENT] Périodes déjà correctement enrichies');
+    }
+  }, [realClasses, periods.length, user?.uid]); // Déclencher quand realClasses change
 
   // Navigation functions
   const navigateToClasses = (period) => {
@@ -117,136 +201,309 @@ const GradesManagement = () => {
   };
 
   // Data loading functions
-  const loadSubjectsForClass = (className) => {
-    // Simulate loading subjects for a specific class
-    setTimeout(() => {
-      const mockSubjects = [
-        {
-          id: '1',
-          name: 'Mathématiques',
-          coefficient: 4,
-          studentCount: 32,
-          gradesEntered: 28,
-          averageGrade: 12.5,
-          status: 'En cours',
-          createdAt: new Date('2024-09-15'),
-          lastUpdate: new Date('2024-11-20')
-        },
-        {
-          id: '2',
-          name: 'Français',
-          coefficient: 4,
-          studentCount: 32,
-          gradesEntered: 32,
-          averageGrade: 13.8,
-          status: 'Complété',
-          createdAt: new Date('2024-09-16'),
-          lastUpdate: new Date('2024-11-22')
-        },
-        {
-          id: '3',
-          name: 'Histoire-Géographie',
-          coefficient: 3,
-          studentCount: 32,
-          gradesEntered: 0,
-          averageGrade: 0,
-          status: 'Pas commencé',
-          createdAt: new Date('2024-09-18'),
-          lastUpdate: new Date('2024-09-18')
-        }
-      ];
-      setSubjects(mockSubjects);
-    }, 500);
+  const loadSubjectsForClass = async (className) => {
+    if (!user?.uid) return;
+    
+    try {
+      console.log('📚 [GRADES_MANAGEMENT] Chargement matières pour classe:', className);
+      setLoading(true);
+      
+      // Attendre que les classes soient chargées si nécessaire
+      if (classesLoading) {
+        console.log('⏳ [GRADES_MANAGEMENT] Attente du chargement des classes pour les matières...');
+        setTimeout(() => loadSubjectsForClass(className), 1000);
+        return;
+      }
+      
+      // Récupérer les vraies matières depuis Firebase
+      const result = await subjectsRealtimeService.getSubjectsByClass(user.uid, className);
+      
+      if (result.success) {
+        // Enrichir les matières avec les données d'élèves
+        const classData = getClassByName(className);
+        const classStudents = classData ? getStudentsForClass(classData.id) : [];
+        const studentCount = classStudents.length;
+        
+        const enrichedSubjects = result.data.map(subject => ({
+          ...subject,
+          studentCount,
+          gradesEntered: 0, // À calculer depuis les notes sauvegardées
+          averageGrade: 0, // À calculer depuis les notes sauvegardées
+          status: subject.status || 'Pas commencé',
+          createdAt: new Date(subject.created_at),
+          lastUpdate: new Date(subject.updated_at || subject.created_at)
+        }));
+        
+        setSubjects(enrichedSubjects);
+        console.log('✅ [GRADES_MANAGEMENT] Matières chargées:', enrichedSubjects.length);
+      } else {
+        console.error('❌ [GRADES_MANAGEMENT] Erreur chargement matières:', result.error);
+        setSubjects([]);
+      }
+    } catch (error) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur lors du chargement des matières:', error);
+      setSubjects([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const loadGradesForSubject = (subject) => {
-    // Define grade types based on class and period
-    const getGradeTypesForClass = (className) => {
-      const isPrimary = ['CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2'].includes(className);
-      const isExam = selectedPeriod?.type === 'examen';
+  const loadGradesForSubject = async (subject) => {
+    if (!user?.uid || !selectedClass) {
+      console.error('❌ [GRADES_MANAGEMENT] Données manquantes pour le chargement des notes');
+      return;
+    }
 
-      if (isExam) {
-        return [{ id: 'note', name: 'Note', coefficient: 1, color: 'blue' }];
+    try {
+      setLoading(true);
+      console.log('📊 [GRADES_MANAGEMENT] Chargement des notes pour:', subject.name, 'classe:', selectedClass);
+      
+      // Attendre que les classes soient chargées si nécessaire
+      if (classesLoading) {
+        console.log('⏳ [GRADES_MANAGEMENT] Attente du chargement des classes...');
+        // Retry après un délai
+        setTimeout(() => loadGradesForSubject(subject), 1000);
+        return;
       }
+      
+      // Define grade types based on class and period
+      const getGradeTypesForClass = (className) => {
+        const isPrimary = ['CI', 'CP', 'CE1', 'CE2', 'CM1', 'CM2'].includes(className);
+        const isExam = selectedPeriod?.type === 'examen';
 
-      if (isPrimary) {
-        return [{ id: 'composition', name: 'Composition', coefficient: 1, color: 'green' }];
-      } else {
-        const baseTypes = [
-          { id: 'devoir1', name: 'Devoir 1', coefficient: 1, color: 'orange' },
-          { id: 'devoir2', name: 'Devoir 2', coefficient: 1, color: 'orange' },
-          { id: 'composition', name: 'Composition', coefficient: 2, color: 'green' }
-        ];
-
-        if (showAdvancedOptions) {
-          baseTypes.push(
-            { id: 'devoir3', name: 'Devoir 3', coefficient: 1, color: 'orange' },
-            { id: 'devoir4', name: 'Devoir 4', coefficient: 1, color: 'orange' }
-          );
+        if (isExam) {
+          return [{ id: 'note', name: 'Note', coefficient: 1, color: 'blue' }];
         }
 
-        return baseTypes;
-      }
-    };
+        if (isPrimary) {
+          return [{ id: 'composition', name: 'Composition', coefficient: 1, color: 'green' }];
+        } else {
+          const baseTypes = [
+            { id: 'devoir1', name: 'Devoir 1', coefficient: 1, color: 'orange' },
+            { id: 'devoir2', name: 'Devoir 2', coefficient: 1, color: 'orange' },
+            { id: 'composition', name: 'Composition', coefficient: 2, color: 'green' }
+          ];
 
-    const types = getGradeTypesForClass(selectedClass);
-    setGradeTypes(types);
-
-    // Simulate loading students and grades
-    setTimeout(() => {
-      const mockStudents = [
-        { id: '1', firstName: 'Amadou', lastName: 'Diallo', matricule: 'STU001' },
-        { id: '2', firstName: 'Fatima', lastName: 'Kone', matricule: 'STU002' },
-        { id: '3', firstName: 'Ibrahim', lastName: 'Traore', matricule: 'STU003' },
-        { id: '4', firstName: 'Aissata', lastName: 'Camara', matricule: 'STU004' },
-        { id: '5', firstName: 'Mamadou', lastName: 'Sidibe', matricule: 'STU005' },
-        { id: '6', firstName: 'Mariam', lastName: 'Coulibaly', matricule: 'STU006' },
-        { id: '7', firstName: 'Ousmane', lastName: 'Keita', matricule: 'STU007' },
-        { id: '8', firstName: 'Kadiatou', lastName: 'Barry', matricule: 'STU008' },
-        { id: '9', firstName: 'Sekou', lastName: 'Toure', matricule: 'STU009' },
-        { id: '10', firstName: 'Aminata', lastName: 'Sylla', matricule: 'STU010' }
-      ];
-      setStudents(mockStudents);
-
-      // Simulate grades
-      const mockGrades = {};
-      mockStudents.forEach(student => {
-        mockGrades[student.id] = {};
-        types.forEach(type => {
-          if (Math.random() > 0.3) {
-            mockGrades[student.id][type.id] = Math.round((Math.random() * 10 + 10) * 100) / 100;
+          if (showAdvancedOptions) {
+            baseTypes.push(
+              { id: 'devoir3', name: 'Devoir 3', coefficient: 1, color: 'orange' },
+              { id: 'devoir4', name: 'Devoir 4', coefficient: 1, color: 'orange' }
+            );
           }
-        });
-      });
-      setGrades(mockGrades);
-    }, 500);
+
+          return baseTypes;
+        }
+      };
+
+      const types = getGradeTypesForClass(selectedClass);
+      setGradeTypes(types);
+
+      // Récupérer les vrais élèves de la classe avec vérification
+      const classData = getClassByName(selectedClass);
+      if (!classData) {
+        console.error('❌ [GRADES_MANAGEMENT] Classe non trouvée:', selectedClass, 'Classes disponibles:', realClasses.map(c => c.level));
+        setStudents([]);
+        setGrades({});
+        setError(`Classe "${selectedClass}" non trouvée. Veuillez actualiser la page.`);
+        return;
+      }
+
+      const realStudents = getStudentsForClass(classData.id);
+      console.log('👥 [GRADES_MANAGEMENT] Élèves trouvés:', realStudents.length);
+      
+      // Transformer les données d'élèves pour correspondre au format attendu
+      const formattedStudents = realStudents.map(student => ({
+        id: student.id,
+        firstName: student.firstName,
+        lastName: student.lastName,
+        matricule: student.matricule || `MAT${student.id.slice(-4)}`
+      }));
+      
+      setStudents(formattedStudents);
+
+      // Charger les notes existantes depuis Firebase
+      try {
+        const gradesResult = await studentGradesRealtimeService.getClassGrades(
+          user.uid,
+          selectedClass,
+          subject.id,
+          selectedPeriod?.id
+        );
+        
+        if (gradesResult.success && gradesResult.data) {
+          console.log('✅ [GRADES_MANAGEMENT] Notes chargées:', Object.keys(gradesResult.data).length, 'élèves');
+          setGrades(gradesResult.data);
+        } else {
+          console.log('ℹ️ [GRADES_MANAGEMENT] Aucune note trouvée, initialisation vide');
+          setGrades({});
+        }
+      } catch (gradesError) {
+        console.error('❌ [GRADES_MANAGEMENT] Erreur chargement notes:', gradesError);
+        setGrades({});
+      }
+      
+    } catch (error) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur lors du chargement des données:', error);
+      setStudents([]);
+      setGrades({});
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Handler functions
-  const handleAddPeriod = (newPeriod) => {
-    const periodWithId = {
-      ...newPeriod,
-      id: Date.now().toString(),
-      createdAt: new Date(),
-      status: 'active'
-    };
-    setPeriods([...periods, periodWithId]);
-    setIsAddPeriodModalOpen(false);
+  const handleAddPeriod = async (newPeriod) => {
+    if (!user?.uid) {
+      setError('Utilisateur non connecté');
+      return;
+    }
+
+    try {
+      setError('');
+      setSuccess('');
+      console.log('📅 [GRADES_MANAGEMENT] Création période:', newPeriod);
+      
+      // Ajouter les classes disponibles si non spécifiées
+      const periodData = {
+        ...newPeriod,
+        classes: newPeriod.classes && newPeriod.classes.length > 0 
+          ? newPeriod.classes 
+          : getClassNames(),
+        status: 'active'
+      };
+      
+      const result = await gradesRealtimeService.createPeriod(user.uid, periodData);
+      
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      
+      console.log('✅ [GRADES_MANAGEMENT] Période créée avec succès');
+      setSuccess('Période créée avec succès !');
+      setIsAddPeriodModalOpen(false);
+      
+      setTimeout(() => setSuccess(''), 3000);
+      
+    } catch (err) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur création période:', err);
+      setError(`Erreur lors de la création de la période: ${err.message}`);
+    }
   };
 
-  const handleAddSubject = (newSubject) => {
-    const subjectWithId = {
-      ...newSubject,
-      id: Date.now().toString(),
-      studentCount: 32,
-      gradesEntered: 0,
-      averageGrade: 0,
-      status: 'Pas commencé',
-      createdAt: new Date(),
-      lastUpdate: new Date()
-    };
-    setSubjects([...subjects, subjectWithId]);
-    setIsAddSubjectModalOpen(false);
+  const handleEditPeriod = async (updatedPeriod) => {
+    if (!user?.uid || !selectedPeriodForEdit) {
+      setError('Données invalides pour la modification');
+      return;
+    }
+
+    try {
+      setError('');
+      setSuccess('');
+      console.log('📅 [GRADES_MANAGEMENT] Modification période:', updatedPeriod);
+      
+      const periodData = {
+        ...updatedPeriod,
+        classes: updatedPeriod.classes && updatedPeriod.classes.length > 0 
+          ? updatedPeriod.classes 
+          : getClassNames()
+      };
+      
+      const result = await gradesRealtimeService.updatePeriod(
+        user.uid, 
+        selectedPeriodForEdit.id, 
+        periodData
+      );
+      
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      
+      console.log('✅ [GRADES_MANAGEMENT] Période modifiée avec succès');
+      setSuccess('Période modifiée avec succès !');
+      setIsEditPeriodModalOpen(false);
+      setSelectedPeriodForEdit(null);
+      
+      setTimeout(() => setSuccess(''), 3000);
+      
+    } catch (err) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur modification période:', err);
+      setError(`Erreur lors de la modification de la période: ${err.message}`);
+    }
+  };
+
+  const handleDeletePeriod = async (period) => {
+    if (!user?.uid) {
+      setError('Utilisateur non connecté');
+      return;
+    }
+
+    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer la période "${period.name}" ? Cette action est irréversible.`)) {
+      return;
+    }
+
+    try {
+      setError('');
+      setSuccess('');
+      console.log('📅 [GRADES_MANAGEMENT] Suppression période:', period.id);
+      
+      const result = await gradesRealtimeService.deletePeriod(user.uid, period.id);
+      
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      
+      console.log('✅ [GRADES_MANAGEMENT] Période supprimée avec succès');
+      setSuccess('Période supprimée avec succès !');
+      
+      setTimeout(() => setSuccess(''), 3000);
+      
+    } catch (err) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur suppression période:', err);
+      setError(`Erreur lors de la suppression de la période: ${err.message}`);
+    }
+  };
+
+  const openEditPeriodModal = (period) => {
+    setSelectedPeriodForEdit(period);
+    setIsEditPeriodModalOpen(true);
+  };
+
+  const handleAddSubject = async (newSubject) => {
+    if (!user?.uid || !selectedClass) {
+      setError('Données invalides pour la création de la matière');
+      return;
+    }
+
+    try {
+      setError('');
+      setSuccess('');
+      console.log('📚 [GRADES_MANAGEMENT] Création matière:', newSubject);
+      
+      const subjectData = {
+        ...newSubject,
+        class_name: selectedClass,
+        status: 'active'
+      };
+      
+      const result = await subjectsRealtimeService.createSubject(user.uid, subjectData);
+      
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      
+      console.log('✅ [GRADES_MANAGEMENT] Matière créée avec succès');
+      setSuccess('Matière créée avec succès !');
+      setIsAddSubjectModalOpen(false);
+      
+      // Recharger les matières de la classe
+      await loadSubjectsForClass(selectedClass);
+      
+      setTimeout(() => setSuccess(''), 3000);
+      
+    } catch (err) {
+      console.error('❌ [GRADES_MANAGEMENT] Erreur création matière:', err);
+      setError(`Erreur lors de la création de la matière: ${err.message}`);
+    }
   };
 
   const handleGradeChange = (studentId, gradeType, value) => {
@@ -276,12 +533,62 @@ const GradesManagement = () => {
   };
 
   const handleSaveGrades = async () => {
+    if (!user?.uid || !selectedSubject || !selectedPeriod || !selectedClass) {
+      setError('Données manquantes pour la sauvegarde');
+      return;
+    }
+
     setSaving(true);
+    setError('');
+    setSuccess('');
+
     try {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      console.log('Notes sauvegardées:', grades);
+      console.log('💾 [GRADES_MANAGEMENT] Sauvegarde des notes pour:', selectedSubject.name);
+      console.log('💾 [GRADES_MANAGEMENT] Notes à sauvegarder:', grades);
+      
+      // Filtrer les notes pour ne pas inclure les valeurs undefined
+      const cleanGrades = {};
+      for (const [studentId, studentGrades] of Object.entries(grades)) {
+        const cleanStudentGrades = {};
+        for (const [gradeType, grade] of Object.entries(studentGrades || {})) {
+          if (grade !== undefined && grade !== null && grade !== '') {
+            cleanStudentGrades[gradeType] = grade;
+          }
+        }
+        if (Object.keys(cleanStudentGrades).length > 0) {
+          cleanGrades[studentId] = cleanStudentGrades;
+        }
+      }
+      
+      console.log('💾 [GRADES_MANAGEMENT] Notes nettoyées:', cleanGrades);
+      
+      // Préparer les données pour la sauvegarde de classe
+      const classGradeData = {
+        subjectId: selectedSubject.id,
+        periodId: selectedPeriod.id,
+        className: selectedClass,
+        allGrades: cleanGrades
+      };
+      
+      // Sauvegarder dans Firebase en utilisant la méthode correcte
+      const result = await studentGradesRealtimeService.saveClassGrades(
+        user.uid,
+        classGradeData
+      );
+      
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      
+      console.log('✅ [GRADES_MANAGEMENT] Notes sauvegardées avec succès');
+      setSuccess(`Notes sauvegardées avec succès ! ${result.data.saved} élèves mis à jour.`);
+      
+      // Masquer le message de succès après 3 secondes
+      setTimeout(() => setSuccess(''), 3000);
+      
     } catch (error) {
-      console.error('Erreur lors de la sauvegarde:', error);
+      console.error('❌ [GRADES_MANAGEMENT] Erreur lors de la sauvegarde:', error);
+      setError(`Erreur lors de la sauvegarde: ${error.message}`);
     } finally {
       setSaving(false);
     }
@@ -477,6 +784,50 @@ const GradesManagement = () => {
       headerActions={getHeaderActions()}
     >
       <div>
+        {/* Messages de feedback */}
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center space-x-3"
+            >
+              <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
+              <span className="text-red-800 font-medium">{error}</span>
+              <button 
+                onClick={() => setError('')}
+                className="ml-auto text-red-500 hover:text-red-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+
+          {success && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="mb-6 p-4 bg-green-50 border border-green-200 rounded-xl flex items-center space-x-3"
+            >
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 0.5 }}
+                className="w-5 h-5 text-green-500 flex-shrink-0"
+              >
+                ✓
+              </motion.div>
+              <span className="text-green-800 font-medium">{success}</span>
+              <button 
+                onClick={() => setSuccess('')}
+                className="ml-auto text-green-500 hover:text-green-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <AnimatePresence mode="wait">
           {/* Periods View */}
           {currentView === 'periods' && (
@@ -484,6 +835,8 @@ const GradesManagement = () => {
               key="periods"
               periods={periods}
               onPeriodClick={navigateToClasses}
+              onEditPeriod={openEditPeriodModal}
+              onDeletePeriod={handleDeletePeriod}
               getStatusColor={getStatusColor}
             />
           )}
@@ -535,6 +888,17 @@ const GradesManagement = () => {
           onSubmit={handleAddPeriod}
         />
 
+        <AddPeriodModal
+          isOpen={isEditPeriodModalOpen}
+          onClose={() => {
+            setIsEditPeriodModalOpen(false);
+            setSelectedPeriodForEdit(null);
+          }}
+          onSubmit={handleEditPeriod}
+          editMode={true}
+          initialData={selectedPeriodForEdit}
+        />
+
         <AddSubjectModal
           isOpen={isAddSubjectModalOpen}
           onClose={() => setIsAddSubjectModalOpen(false)}
@@ -547,7 +911,7 @@ const GradesManagement = () => {
 };
 
 // Periods View Component
-const PeriodsView = ({ periods, onPeriodClick, getStatusColor }) => (
+const PeriodsView = ({ periods, onPeriodClick, onEditPeriod, onDeletePeriod, getStatusColor }) => (
   <motion.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
@@ -621,10 +985,35 @@ const PeriodsView = ({ periods, onPeriodClick, getStatusColor }) => (
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -20 }}
               transition={{ duration: 0.3, delay: index * 0.1 }}
-              className="bg-white dark:bg-gray-800 rounded-3xl shadow-lg hover:shadow-xl transition-all duration-300 p-6 border border-gray-100 dark:border-gray-700 cursor-pointer group"
-              onClick={() => onPeriodClick(period)}
+              className="bg-white dark:bg-gray-800 rounded-3xl shadow-lg hover:shadow-xl transition-all duration-300 p-6 border border-gray-100 dark:border-gray-700 group relative"
             >
-              <div className="flex items-start justify-between mb-4">
+              {/* Boutons d'action (visibles au hover) */}
+              <div className="absolute top-4 right-4 flex items-center space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                <motion.button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEditPeriod(period);
+                  }}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
+                >
+                  <Edit3 className="w-4 h-4" />
+                </motion.button>
+                <motion.button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeletePeriod(period);
+                  }}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </motion.button>
+              </div>
+
+              <div className="flex items-start justify-between mb-4 cursor-pointer" onClick={() => onPeriodClick(period)}>
                 <div className="p-3 rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-lg">
                   {period.type === 'semestre' ? (
                     <Calendar className="w-6 h-6" />
@@ -640,7 +1029,7 @@ const PeriodsView = ({ periods, onPeriodClick, getStatusColor }) => (
                 </div>
               </div>
 
-              <div>
+              <div className="cursor-pointer" onClick={() => onPeriodClick(period)}>
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2 group-hover:text-violet-600 transition-colors">
                   {period.name}
                 </h3>
